@@ -251,6 +251,63 @@ fn a_fork_of_a_task_branch_lists_only_its_own_commits() {
     remove_home(&home);
 }
 
+#[test]
+fn patch_replays_one_edit_per_hard_linked_inode() {
+    let source = tempdir("history-links-src");
+    let home = tempdir("history-links-home");
+    std::fs::write(source.join("a"), "old\n").unwrap();
+    std::fs::hard_link(source.join("a"), source.join("c")).unwrap();
+    std::fs::write(source.join("b"), "old\n").unwrap();
+    ok(call(&home, &["store", "create", "s"]));
+    ok(call(
+        &home,
+        &["project", "init", "s/p", source.to_str().unwrap()],
+    ));
+    for branch in ["dev", "replay"] {
+        ok(call(&home, &["branch", "fork", "s/p", branch]));
+    }
+    for path in ["/a", "/b"] {
+        write(&home, "dev", path, b"old\nnew\n");
+    }
+    let patch = ok(call(
+        &home,
+        &["commit", "diff", "s/p", "dev", "--with", "patch"],
+    ));
+    assert_eq!(patch.matches("+new\n").count(), 3, "{patch}");
+    let apply = |diff: &str| {
+        run_with_stdin(
+            &mut bare_layerfs(&home, &["file", "apply", "s/p", "replay", "--patch", "-"]),
+            diff.as_bytes(),
+        )
+    };
+    let read = |path: &str| {
+        let out = ok(call(
+            &home,
+            &["file", "read", "s/p", "replay", path, "--json"],
+        ));
+        json::parse(&out)
+            .unwrap()
+            .get_text("text")
+            .unwrap()
+            .to_owned()
+    };
+    ok(apply(&patch));
+    for path in ["/a", "/b", "/c"] {
+        assert_eq!(read(path), "old\nnew\n", "{path}");
+    }
+
+    // Disagreeing sections must not publish even the first edit.
+    let conflict = apply("--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n old\n+one\n--- a/c\n+++ b/c\n@@ -1 +1,2 @@\n old\n+two\n");
+    assert!(!conflict.status.success());
+    assert!(
+        text(&conflict.stderr).contains("changes[1]"),
+        "{conflict:?}"
+    );
+    assert_eq!(read("/a"), "old\nnew\n");
+    std::fs::remove_dir_all(source).unwrap();
+    remove_home(&home);
+}
+
 /// Added and removed empty files emit a zero-line hunk so `commit diff --with patch`
 /// round-trips through `file apply --patch`, while 1-byte `"\n"` files keep a normal
 /// hunk and `--with patch --detail` on an added folder stays on the metadata message

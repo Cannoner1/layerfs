@@ -308,6 +308,26 @@ impl Mutation<'_> {
                         "{path}: a patch requires a regular text file of at most 1 MiB"
                     )));
                 }
+                // A diff describes every name of a changed inode. Writing through
+                // the first name already applied its hunks to all the others.
+                if action == Action::Modify && stat.namespace_refs > 1 {
+                    match self.patched_links.get(&stat.serial) {
+                        Some((first, hunks)) if first != path => {
+                            if hunks == body {
+                                return Ok(());
+                            }
+                            return Err(refuse(
+                                "Conflict",
+                                format!("{path} and {first} are hard links with different patches"),
+                                SdkValue::Null,
+                            ));
+                        }
+                        _ => {
+                            self.patched_links
+                                .insert(stat.serial, (path.to_owned(), body.to_owned()));
+                        }
+                    }
+                }
                 let mut bytes = Vec::new();
                 while (bytes.len() as u64) < stat.logical_len {
                     let next = self.read(stat.serial, bytes.len() as u64, 32768)?;

@@ -14,6 +14,7 @@ pub struct Mutation<'a> {
     serials: (u64, u64),
     pub(super) parent_floor: Option<&'a str>,
     pub(super) create_parents: bool,
+    pub(super) patched_links: std::collections::BTreeMap<u64, (String, String)>,
 }
 /// A name of the caller's `path`; one the name grammar refuses (a `\` or
 /// more than 255 bytes) is invalid input, as on the read route.
@@ -159,6 +160,7 @@ impl<'a> Mutation<'a> {
             serials: (0, 0),
             parent_floor: None,
             create_parents: false,
+            patched_links: Default::default(),
         })
     }
     pub fn finish(self) -> Result<()> {
